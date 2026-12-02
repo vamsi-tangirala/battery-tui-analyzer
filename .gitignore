@@ -1,0 +1,47 @@
+# Python environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+
+# Large simulation files and local HDF5 inspection output
+*.dat.h5
+*.cas.h5
+*.h5
+*.hdf5
+h5_structure.txt
+full_h5_structure.txt
+
+# Local debugging scripts
+inspect_*.py
+compare_cell_ranges.py
+
+# Editor and operating-system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Backup virtual environments
+.venv-linux-backup/
+
+# Local CFD simulation data
+data/
+*.cas
+*.dat
+
+# Generated inspection reports
+data_metadata.txt
+
+# Local Streamlit configuration (optional)
+# .streamlit/config.toml

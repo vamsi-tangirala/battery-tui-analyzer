@@ -1,0 +1,7 @@
+[server]
+# Per-file browser upload limit in MB. Increase only if the host has enough RAM/disk.
+maxUploadSize = 4096
+maxMessageSize = 4096
+
+[runner]
+fastReruns = true
