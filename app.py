@@ -15,6 +15,9 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
+import tempfile
+import shutil
+
 from tui_analyzer.analysis import analyze_batch, analyze_dataframe
 from tui_analyzer.io import detect_temperature_column, load_temperature_file
 from tui_analyzer.fluent_zones import (
@@ -248,111 +251,68 @@ with single_tab:
 
 with battery_tab:
     st.subheader("Fluent battery cell thermal analysis")
-    st.caption(
-        "Scan a folder containing Fluent .cas.h5 and .dat.h5 files. "
-        "This works with files accessible to the Streamlit server (typically your own PC when running locally)."
+    st.caption("Upload a matching Fluent case and data file from your computer.")
+
+    case_upload = st.file_uploader(
+        "Fluent case file (.cas.h5)", type=["h5"], key="battery_case_upload"
+    )
+    data_upload = st.file_uploader(
+        "Fluent data file (.dat.h5)", type=["h5"], key="battery_data_upload"
     )
 
-    folder_value = st.text_input(
-        "Simulation folder",
-        value=st.session_state.get("battery_folder_path", ""),
-        placeholder="Enter a folder path on the Streamlit server",
-        help="Enter the folder path on the computer running Streamlit. Do not enter an individual HDF5 filename.",
-        key="battery_folder_input",
+    # Reset stale results whenever the user selects different uploads.
+    upload_signature = (
+        (case_upload.name, case_upload.size) if case_upload else None,
+        (data_upload.name, data_upload.size) if data_upload else None,
     )
-    recursive_scan = st.checkbox(
-        "Include subfolders",
-        value=False,
-        key="battery_recursive_scan",
-    )
+    if st.session_state.get("battery_upload_signature") != upload_signature:
+        old_temp = st.session_state.pop("battery_temp_directory", None)
+        if old_temp is not None:
+            old_temp.cleanup()
+        for key in (
+            "battery_selected_case", "battery_selected_data", "battery_zones",
+            "battery_zone_selection", "battery_cell_results", "battery_pack_results",
+        ):
+            st.session_state.pop(key, None)
+        st.session_state["battery_upload_signature"] = upload_signature
 
-    if st.button("Scan simulation folder", type="primary", key="scan_battery_folder"):
+    valid_pair = (
+        case_upload is not None
+        and data_upload is not None
+        and case_upload.name.lower().endswith(".cas.h5")
+        and data_upload.name.lower().endswith(".dat.h5")
+    )
+    if case_upload is not None and not case_upload.name.lower().endswith(".cas.h5"):
+        st.error("The case file must end in .cas.h5")
+    if data_upload is not None and not data_upload.name.lower().endswith(".dat.h5"):
+        st.error("The data file must end in .dat.h5")
+
+    if st.button("Discover Fluent zones", disabled=not valid_pair, key="discover_battery_zones"):
         try:
-            scan = scan_fluent_folder(folder_value.strip(), recursive=recursive_scan)
-            st.session_state["battery_folder_path"] = str(scan["folder"])
-            st.session_state["battery_case_files"] = [str(path) for path in scan["case_files"]]
-            st.session_state["battery_data_files"] = [str(path) for path in scan["data_files"]]
-            st.session_state["battery_file_pairs"] = [
-                (str(case_path), str(data_path)) for case_path, data_path in scan["pairs"]
-            ]
-            st.session_state.pop("battery_pair_choice", None)
+            # The analysis library expects paths, not Streamlit UploadedFile objects.
+            # Keep these files available across Streamlit widget reruns.
+            old_temp = st.session_state.pop("battery_temp_directory", None)
+            if old_temp is not None:
+                old_temp.cleanup()
+            temp = tempfile.TemporaryDirectory(prefix="tui_fluent_")
+            st.session_state["battery_temp_directory"] = temp
+            case_path = Path(temp.name) / "uploaded.cas.h5"
+            data_path = Path(temp.name) / "uploaded.dat.h5"
+            for uploaded, path in ((case_upload, case_path), (data_upload, data_path)):
+                uploaded.seek(0)
+                with path.open("wb") as target:
+                    shutil.copyfileobj(uploaded, target, length=1024 * 1024)
+
+            discovered_zones = discover_fluent_cell_zones(case_path)
+            st.session_state["battery_zones"] = discovered_zones
+            st.session_state["battery_selected_case"] = str(case_path)
+            st.session_state["battery_selected_data"] = str(data_path)
             st.session_state.pop("battery_zone_selection", None)
-            st.session_state.pop("battery_zones", None)
             st.session_state.pop("battery_cell_results", None)
             st.session_state.pop("battery_pack_results", None)
-            st.success(
-                f"Found {len(scan['case_files'])} case file(s) and "
-                f"{len(scan['data_files'])} data file(s)."
-            )
-        except (OSError, ValueError) as exc:
-            st.error(f"Folder scan failed: {exc}")
-
-    case_files = st.session_state.get("battery_case_files", [])
-    data_files = st.session_state.get("battery_data_files", [])
-    file_pairs = st.session_state.get("battery_file_pairs", [])
-
-    if st.session_state.get("battery_folder_path"):
-        st.caption(f"Current folder: {st.session_state['battery_folder_path']}")
-
-    if not case_files and not data_files:
-        st.info("Enter your simulation folder and select **Scan simulation folder**.")
-    else:
-        left, right = st.columns(2)
-        with left:
-            st.markdown("**Fluent case files**")
-            if case_files:
-                for item in case_files:
-                    path = Path(item)
-                    st.write(f"- `{path.name}` · {path.stat().st_size / (1024**2):.1f} MB")
-            else:
-                st.warning("No .cas.h5 file found.")
-        with right:
-            st.markdown("**Fluent data files**")
-            if data_files:
-                for item in data_files:
-                    path = Path(item)
-                    st.write(f"- `{path.name}` · {path.stat().st_size / (1024**2):.1f} MB")
-            else:
-                st.warning("No .dat.h5 file found.")
-
-        if case_files and data_files:
-            pair_labels = [
-                f"{Path(case_path).name}  +  {Path(data_path).name}"
-                for case_path, data_path in file_pairs
-            ]
-            selected_pair_index = st.selectbox(
-                "Case/data pair",
-                range(len(file_pairs)),
-                format_func=lambda index: pair_labels[index],
-                key="battery_pair_choice",
-                help="A single case/data pair is selected automatically. If multiple pairs exist, verify the matching simulation before proceeding.",
-            )
-            selected_case, selected_data = file_pairs[selected_pair_index]
-            if (
-                st.session_state.get("battery_selected_case") != selected_case
-                or st.session_state.get("battery_selected_data") != selected_data
-            ):
-                st.session_state.pop("battery_zones", None)
-                st.session_state.pop("battery_cell_results", None)
-                st.session_state.pop("battery_pack_results", None)
-
-            if len(file_pairs) > 1:
-                st.warning("Multiple possible file pairs were found. Verify that the selected case and data files belong to the same Fluent run.")
-            else:
-                st.info("One case and one data file were found and paired automatically. Confirm that they belong to the same Fluent run.")
-
-            if st.button("Discover Fluent zones", key="discover_battery_zones"):
-                try:
-                    discovered = discover_fluent_cell_zones(selected_case)
-                    st.session_state["battery_zones"] = discovered
-                    st.session_state["battery_selected_case"] = selected_case
-                    st.session_state["battery_selected_data"] = selected_data
-                    st.session_state.pop("battery_zone_selection", None)
-                    st.session_state.pop("battery_cell_results", None)
-                    st.session_state.pop("battery_pack_results", None)
-                    st.success(f"Discovered {len(discovered)} cell zone(s).")
-                except (OSError, ValueError, KeyError) as exc:
-                    st.error(f"Zone discovery failed: {exc}")
+            st.success(f"Discovered {len(discovered_zones)} cell zone(s).")
+        except (OSError, ValueError, KeyError) as exc:
+            st.error(f"Zone discovery failed: {exc}")
 
     discovered = st.session_state.get("battery_zones", [])
     if discovered:
@@ -384,7 +344,7 @@ with battery_tab:
         )
         st.caption(f"{len(selected_zones)} of {len(zone_names)} discovered zones selected.")
 
-        if st.button("Analyze selected zones", type="primary", key="analyze_selected_battery_zones"):
+        if st.button("Analyze selected zones", type="primary", key="analyze_selected_battery_zones", disabled=not selected_zones):
             try:
                 cell_results, pack_results = analyze_fluent_cell_zones(
                     st.session_state["battery_selected_case"],
@@ -482,7 +442,6 @@ with battery_tab:
                 - Temperature statistics are based on cell-centred Fluent temperature values and the zone ID ranges stored in the case file.
                 """
             )
-
 
 with batch_tab:
     uploaded_files = st.file_uploader(
