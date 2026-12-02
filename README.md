@@ -162,3 +162,10 @@ python -m pytest -q
 ## Project Status
 
 Under active development. Future improvements may include broader Fluent HDF5 compatibility, physical cell grouping, and volume-weighted thermal analysis.
+
+## License
+
+This project is licensed under the MIT License.
+See the [LICENSE](LICENSE) file for details.
+
+Copyright (c) 2026 Vamsi Krishna Tangirala and Asmi Dhar.
