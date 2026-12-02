@@ -3,6 +3,7 @@
 
 import io
 import re
+import shlex
 from pathlib import Path
 
 import h5py
@@ -83,6 +84,51 @@ def _read_openfoam_scalar(text: str) -> pd.DataFrame | None:
     return None
 
 
+def _read_fluent_report_out(text: str) -> pd.DataFrame | None:
+    """Read ANSYS Fluent report-file histories with quoted column headings.
+
+    Fluent report files commonly begin with a report name, a short description,
+    and a parenthesized, quoted header row. Each subsequent row contains one
+    time-step index, values for the monitored surfaces, and often flow-time.
+    """
+    lines = text.splitlines()
+    header_index = None
+    headers = None
+    for index, line in enumerate(lines[:30]):
+        stripped = line.strip()
+        if stripped.startswith('(') and stripped.endswith(')') and '"' in stripped:
+            try:
+                candidate = shlex.split(stripped[1:-1])
+            except ValueError as exc:
+                raise ValueError("Malformed quoted header in Fluent .out file") from exc
+            if len(candidate) >= 2 and any(
+                name.lower() in {"time step", "flow-time", "iteration"}
+                for name in candidate
+            ):
+                headers = candidate
+                header_index = index
+                break
+    if headers is None:
+        return None
+
+    body = "\n".join(lines[header_index + 1:])
+    try:
+        frame = pd.read_csv(
+            io.StringIO(body), sep=r"\s+", header=None, names=headers,
+            comment="#", engine="python", skip_blank_lines=True,
+        )
+    except (ValueError, pd.errors.ParserError) as exc:
+        raise ValueError("Could not parse numeric rows in Fluent .out report") from exc
+    frame = frame.dropna(how="all")
+    if frame.empty:
+        raise ValueError("Fluent .out report contains no numeric rows")
+    if frame.isna().any().any():
+        raise ValueError("Fluent .out report has missing or misaligned values")
+    for column in frame.columns:
+        frame[column] = pd.to_numeric(frame[column], errors="raise")
+    return frame
+
+
 def load_temperature_file(
     file_object,
     filename: str | None = None,
@@ -155,10 +201,17 @@ def load_temperature_file(
 
     suffix = Path(name).suffix.lower()
 
-    if suffix not in {".csv", ".txt", ".dat", ".xy", ".tsv"}:
+    if suffix == ".out":
+        report = _read_fluent_report_out(text)
+        if report is not None:
+            return report
+
+    if suffix not in {".csv", ".txt", ".dat", ".xy", ".tsv", ".out"}:
         raise ValueError(f"Unsupported file extension: {suffix}")
 
-    if suffix == ".tsv":
+    if suffix == ".out":
+        separators = [None, "\t", ",", ";"]
+    elif suffix == ".tsv":
         separators = ["\t"]
     elif suffix == ".csv":
         separators = [",", ";", None]

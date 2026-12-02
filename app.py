@@ -148,7 +148,7 @@ with single_tab:
     st.subheader("Or upload a smaller export")
     uploaded_file = st.file_uploader(
         "Upload one CFD export",
-        type=["csv", "txt", "dat", "xy", "tsv", "h5", "hdf5"],
+        type=["csv", "txt", "dat", "xy", "tsv", "out", "h5", "hdf5"],
         key="single_file",
     )
 
@@ -446,7 +446,7 @@ with battery_tab:
 with batch_tab:
     uploaded_files = st.file_uploader(
         "Upload one file per CFD case",
-        type=["csv", "txt", "dat", "xy", "tsv", "h5", "hdf5"],
+        type=["csv", "txt", "dat", "xy", "tsv", "out", "h5", "hdf5"],
         accept_multiple_files=True,
         key="batch_files",
     )
